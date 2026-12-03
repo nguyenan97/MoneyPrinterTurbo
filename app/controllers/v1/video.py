@@ -243,13 +243,27 @@ def create_task(
         if (
             stop_at == "video"
             and isinstance(body, TaskVideoRequest)
+            and body.video_source == "aigei"
+            and not body.confirm_aigei_charge
+        ):
+            raise ValueError("confirm_aigei_charge must be true with video_source=aigei")
+        if (
+            stop_at == "video"
+            and isinstance(body, TaskVideoRequest)
             and body.subtitle_enabled
         ):
             tm.video.validate_subtitle_colors(body)
             # 字体名可由 API 客户端直接提交，不能等到后台渲染时才发现路径越界。
-            # 这里与渲染层共用目录边界校验，让非法请求在创建付费任务前返回 400。
-            file_security.resolve_path_within_directory(
-                utils.font_dir(), body.font_name or "STHeitiMedium.ttc"
+            # 这里与渲染层共用目录边界校验，让非法请求在创建付费任务前返回 403/404。
+            # Route the font pre-check through the file-serving
+            # wrapper so the 403/404 error codes match the other
+            # task-output paths in this file instead of 400. The
+            # create_task outer except ValueError no longer covers
+            # this branch.
+            _resolve_path_within_directory(
+                utils.font_dir(),
+                body.font_name or "STHeitiMedium.ttc",
+                request_id,
             )
         task = {
             "task_id": task_id,
@@ -339,6 +353,20 @@ def delete_video(request: Request, task_id: str = Path(..., description="Task ID
                 f"refuse to delete busy task, request_id: {request_id}, "
                 f"task_id: {task_id}, state: {task.get('state')}, "
                 f"cross_post_state: {task.get('cross_post_state')}"
+            )
+            raise HttpException(
+                task_id=task_id,
+                status_code=409,
+                message=f"{request_id}: task is still running",
+            )
+
+        # A task can be failed because its worker stopped renewing its queue
+        # slot. A worker that was paused rather than killed still writes the
+        # task directory when it resumes, so wait until no process holds it.
+        if tm.is_task_directory_held(task_id):
+            logger.warning(
+                f"refuse to delete task held by a worker process, "
+                f"request_id: {request_id}, task_id: {task_id}"
             )
             raise HttpException(
                 task_id=task_id,
