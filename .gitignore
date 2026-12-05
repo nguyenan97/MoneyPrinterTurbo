@@ -53,3 +53,8 @@ htmlcov/
 *.key
 .credentials.json
 .claude/settings.local.json
+
+# Stray outputs from fake-ffmpeg tests (write to command[-1], e.g. "-encoders") and DASH test runs in the repo root
+/-encoders
+/init-stream*.m4s
+/chunk-stream*.m4s
